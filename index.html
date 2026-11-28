@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Hopfield Hafıza Ağı — Anı Onaran Beyin</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#04070f">
+<style>
+:root{--bg:#04070f;--card:#0b1120;--card2:#131c33;--line:#1f2e52;--txt:#eef4ff;--mut:#8399c2;--cyan:#22d3ee;--ok:#22c55e;--red:#f43f5e;--gold:#f59e0b;--pur:#a78bfa}
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{background:radial-gradient(circle at 50% 0%,#121c3a 0%,#04070f 65%);color:var(--txt);padding-bottom:30px;min-height:100vh}
+.top{position:sticky;top:0;z-index:20;background:rgba(4,7,15,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:10px 14px;display:flex;justify-content:space-between;align-items:center}
+.top h1{font-size:15px;font-weight:900;letter-spacing:.5px;color:var(--cyan)}
+.top p{font-size:10.5px;color:var(--mut)}
+.wrap{max-width:780px;margin:0 auto;padding:10px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.st{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 6px;text-align:center}
+.st .v{font-size:16px;font-weight:800}
+.st .l{font-size:10px;color:var(--mut);margin-top:2px}
+.stage-grid{display:grid;grid-template-columns:1fr;gap:10px;margin-bottom:10px}
+@media(min-width:640px){.stage-grid{grid-template-columns:1.05fr 1fr}}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;display:flex;flex-direction:column;align-items:center}
+.box-head{width:100%;display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:800;color:var(--cyan);margin-bottom:8px;text-transform:uppercase;letter-spacing:.4px}
+canvas#gridCv{width:100%;max-width:300px;aspect-ratio:1/1;border-radius:12px;border:1px solid var(--line);background:#03060e;touch-action:none;cursor:crosshair}
+canvas#energyCv{width:100%;height:110px;display:block;background:#03060e;border-radius:10px;border:1px solid var(--line);margin-bottom:10px}
+canvas#weightCv{width:140px;height:140px;border-radius:10px;border:1px solid var(--line);background:#03060e;image-rendering:pixelated}
+.w-row{width:100%;display:flex;gap:10px;align-items:center}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+.card h2{font-size:12px;color:var(--cyan);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.btn{border:none;border-radius:9px;padding:9px 7px;font-size:11.5px;font-weight:800;cursor:pointer;background:var(--card2);color:var(--txt);border:1px solid var(--line);transition:.15s}
+.btn:active{transform:scale(.96)}
+.btn-ok{background:var(--ok);color:#042410;border-color:var(--ok)}
+.btn-cyan{background:var(--cyan);color:#04121c;border-color:var(--cyan)}
+.btn-gold{background:var(--gold);color:#070b14;border-color:var(--gold)}
+.btn-red{background:rgba(244,63,94,.18);color:#fb7185;border-color:var(--red)}
+.btn-sm{padding:6px 9px;font-size:11px}
+.mem-strip{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.mem-card{min-width:82px;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:6px;display:flex;flex-direction:column;align-items:center;gap:4px;position:relative}
+.mem-card.match{border-color:var(--ok);box-shadow:0 0 12px rgba(34,197,94,.25)}
+.mem-card canvas{width:56px;height:56px;border-radius:6px;cursor:pointer}
+.mem-ov{font-size:10px;font-weight:800;color:var(--cyan)}
+.mem-del{position:absolute;top:2px;right:4px;background:none;border:none;color:var(--mut);font-size:11px;cursor:pointer}
+.small{font-size:11px;color:var(--mut);line-height:1.45}
+.pill{font-size:10px;font-weight:800;padding:3px 7px;border-radius:999px;background:rgba(34,211,238,.15);color:var(--cyan)}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div>
+    <h1>🧩 HOPFİELD HAFIZA AĞI</h1>
+    <p>Çağrışımsal Hafıza & Enerji Minimizasyonu (100 Nöron)</p>
+  </div>
+  <button class="btn btn-sm" onclick="demoYukle()">⚡ Demo</button>
+</div>
+
+<div class="wrap">
+  <div class="stats">
+    <div class="st"><div class="v" style="color:var(--cyan)" id="stMem">0</div><div class="l">Kazınan Anı</div></div>
+    <div class="st"><div class="v" style="color:var(--gold)" id="stEnergy">0.0</div><div class="l">Enerji (E)</div></div>
+    <div class="st"><div class="v" style="color:var(--ok)" id="stStatus">Hazır</div><div class="l">Ağ Durumu</div></div>
+  </div>
+
+  <div class="stage-grid">
+    <div class="box">
+      <div class="box-head">
+        <span>🧠 10×10 NÖRON MATRİSİ (Çiz / Boz)</span>
+        <button class="btn btn-sm" style="padding:3px 7px;font-size:10px" onclick="ekraniTemizle()">Temizle</button>
+      </div>
+      <canvas id="gridCv" width="300" height="300"></canvas>
+      <div class="grid2" style="width:100%;max-width:300px;margin-top:8px">
+        <button class="btn btn-cyan" onclick="aniKaz()">💾 Hafızaya Kazı</button>
+        <button class="btn btn-ok" id="btnRecall" onclick="onarmayiBaslat()">🧠 Anıyı Onar</button>
+      </div>
+      <div class="grid3" style="width:100%;max-width:300px;margin-top:6px">
+        <button class="btn btn-gold btn-sm" onclick="gurultuVer(0.30)">🌫️ %30 Boz</button>
+        <button class="btn btn-red btn-sm" onclick="yarisiniSil()">💥 Altı Sil</button>
+        <button class="btn btn-sm" onclick="tersCevir()">🔄 Ters Çevir</button>
+      </div>
+    </div>
+
+    <div class="box">
+      <div class="box-head">
+        <span style="color:var(--gold)">📉 LYAPUNOV ENERJİ VADİSİ (E)</span>
+        <button class="btn btn-sm" style="padding:3px 7px;font-size:10px" onclick="tekAdim()">+1 Adım</button>
+      </div>
+      <canvas id="energyCv"></canvas>
+      <div class="box-head" style="margin-bottom:6px">
+        <span>🕸️ 100×100 SİNAPS MATRİSİ (W)</span>
+        <span class="pill" id="capPill">Kapasite: Rahat</span>
+      </div>
+      <div class="w-row">
+        <canvas id="weightCv" width="100" height="100"></canvas>
+        <div class="small" style="flex:1">
+          <b style="color:var(--cyan)">Mavi:</b> Birlikte ateşlenen (+W)<br>
+          <b style="color:var(--red)">Kızıl:</b> Zıt çalışan (-W)<br><br>
+          Her onarım adımında ağ, enerjiyi düşürerek en yakın hafıza vadisine kayar.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>💾 Kazınmış Anılar (Attractor Havuzu) <button class="btn btn-red btn-sm" onclick="hafizayiSil()">Hafızayı Sıfırla</button></h2>
+    <div class="mem-strip" id="memStrip"></div>
+  </div>
+
+  <div class="card">
+    <h2>🎨 Hazır 10×10 Semboller (Tek Tıkla Ekrana Al)</h2>
+    <div class="grid4">
+      <button class="btn" onclick="hazirYukle('kalp')">❤️ Kalp</button>
+      <button class="btn" onclick="hazirYukle('yildirim')">⚡ Yıldırım</button>
+      <button class="btn" onclick="hazirYukle('yuz')">😊 Yüz</button>
+      <button class="btn" onclick="hazirYukle('arti')">➕ Artı</button>
+    </div>
+    <div class="small" style="margin-top:8px">💡 <b>Deney:</b> "Demo"ya bas (3 anı kazınır), bir anının üstüne tıkla, sonra <b>💥 Altı Sil</b> veya <b>🌫️ %30 Boz</b> yapıp <b>🧠 Anıyı Onar</b>'a bas!</div>
+  </div>
+</div>
+
+<script>
+const S = 10, N = S * S;
+const gCv = document.getElementById("gridCv");
+const gCtx = gCv.getContext("2d");
+const eCv = document.getElementById("energyCv");
+const eCtx = eCv.getContext("2d");
+const wCv = document.getElementById("weightCv");
+const wCtx = wCv.getContext("2d");
+
+let state = new Int8Array(N).fill(-1);
+let W = new Float32Array(N * N);
+let memories = []; // [{id, pat: Int8Array}]
+let energyHist = [];
+let recalling = false;
+let flashIdx = -1;
+let stableSweeps = 0;
+
+const PRESETS = {
+  kalp: [
+    "..........",
+    ".##....##.",
+    "####..####",
+    "##########",
+    "##########",
+    ".########.",
+    "..######..",
+    "...####...",
+    "....##....",
+    ".........."
+  ],
+  yildirim: [
+    ".....###..",
+    "....###...",
+    "...###....",
+    "..######..",
+    ".#######..",
+    "....###...",
+    "...###....",
+    "..###.....",
+    ".##.......",
+    ".........."
+  ],
+  yuz: [
+    "..######..",
+    ".#......#.",
+    "#..#..#..#",
+    "#........#",
+    "#........#",
+    "#.#....#.#",
+    "#..####..#",
+    ".#......#.",
+    "..######..",
+    ".........."
+  ],
+  arti: [
+    "....##....",
+    "....##....",
+    "....##....",
+    "....##....",
+    "##########",
+    "##########",
+    "....##....",
+    "....##....",
+    "....##....",
+    "....##...."
+  ]
+};
+
+function strToPat(rows) {
+  const arr = new Int8Array(N);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      arr[y * S + x] = rows[y][x] === "#" ? 1 : -1;
+    }
+  }
+  return arr;
+}
+
+function rebuildWeights() {
+  W.fill(0);
+  const P = memories.length;
+  if (P > 0) {
+    for (let m = 0; m < P; m++) {
+      const p = memories[m].pat;
+      for (let i = 0; i < N; i++) {
+        const pi = p[i];
+        const off = i * N;
+        for (let j = i + 1; j < N; j++) {
+          const v = (pi * p[j]) / N;
+          W[off + j] += v;
+          W[j * N + i] += v;
+        }
+      }
+    }
+  }
+  drawWeights();
+  updateCapBadge();
+}
+
+function updateCapBadge() {
+  const el = document.getElementById("capPill");
+  const p = memories.length;
+  if (p <= 4) { el.innerText = "Kapasite: Rahat"; el.style.color = "#22d3ee"; }
+  else if (p <= 7) { el.innerText = "Kapasite: Orta"; el.style.color = "#f59e0b"; }
+  else { el.innerText = "⚠️ Halüsinasyon Riski"; el.style.color = "#fb7185"; }
+}
+
+function calcEnergy() {
+  let E = 0;
+  for (let i = 0; i < N; i++) {
+    const si = state[i];
+    const off = i * N;
+    for (let j = i + 1; j < N; j++) {
+      E -= W[off + j] * si * state[j];
+    }
+  }
+  return E;
+}
+
+function aniKaz() {
+  recalling = false;
+  memories.push({ id: Date.now() + Math.random(), pat: new Int8Array(state) });
+  rebuildWeights();
+  energyHist = [calcEnergy()];
+  renderAll();
+}
+
+function hafizayiSil() {
+  recalling = false;
+  memories = [];
+  rebuildWeights();
+  energyHist = [];
+  renderAll();
+}
+
+function aniSil(id) {
+  memories = memories.filter(m => m.id !== id);
+  rebuildWeights();
+  renderAll();
+}
+
+function hazirYukle(ad) {
+  recalling = false;
+  state = strToPat(PRESETS[ad]);
+  energyHist = [calcEnergy()];
+  document.getElementById("stStatus").innerText = "Yüklendi";
+  renderAll();
+}
+
+function ekraniTemizle() {
+  recalling = false;
+  state.fill(-1);
+  energyHist = [calcEnergy()];
+  renderAll();
+}
+
+function gurultuVer(oran) {
+  recalling = false;
+  for (let i = 0; i < N; i++) {
+    if (Math.random() < oran) state[i] = -state[i];
+  }
+  energyHist = [calcEnergy()];
+  document.getElementById("stStatus").innerText = "Bozuldu";
+  renderAll();
+}
+
+function yarisiniSil() {
+  recalling = false;
+  for (let i = Math.floor(N / 2); i < N; i++) state[i] = -1;
+  energyHist = [calcEnergy()];
+  document.getElementById("stStatus").innerText = "Yarım İpucu";
+  renderAll();
+}
+
+function tersCevir() {
+  recalling = false;
+  for (let i = 0; i < N; i++) state[i] = -state[i];
+  energyHist = [calcEnergy()];
+  document.getElementById("stStatus").innerText = "Ters Anı";
+  renderAll();
+}
+
+function asyncUpdateOnce() {
+  const i = Math.floor(Math.random() * N);
+  const off = i * N;
+  let h = 0;
+  for (let j = 0; j < N; j++) h += W[off + j] * state[j];
+  const next = h >= 0 ? 1 : -1;
+  const flipped = (next !== state[i]);
+  state[i] = next;
+  flashIdx = i;
+  return flipped;
+}
+
+function isStable() {
+  for (let i = 0; i < N; i++) {
+    const off = i * N;
+    let h = 0;
+    for (let j = 0; j < N; j++) h += W[off + j] * state[j];
+    const next = h >= 0 ? 1 : -1;
+    if (next !== state[i]) return false;
+  }
+  return true;
+}
+
+function tekAdim() {
+  if (!memories.length) return alert("Önce en az 1 anıyı 'Hafızaya Kazı' Şef!");
+  for (let k = 0; k < 5; k++) asyncUpdateOnce();
+  energyHist.push(calcEnergy());
+  if (energyHist.length > 120) energyHist.shift();
+  document.getElementById("stStatus").innerText = isStable() ? "✅ Stabil" : "Onarılıyor";
+  renderAll();
+}
+
+function onarmayiBaslat() {
+  if (!memories.length) return alert("Önce en az 1 anıyı 'Hafızaya Kazı' Şef!");
+  recalling = !recalling;
+  stableSweeps = 0;
+  if (recalling) {
+    energyHist = [calcEnergy()];
+    document.getElementById("stStatus").innerText = "⚡ Onarılıyor";
+  }
+  document.getElementById("btnRecall").innerText = recalling ? "⏸ Durdur" : "🧠 Anıyı Onar";
+}
+
+function drawGrid() {
+  const cell = gCv.width / S;
+  gCtx.fillStyle = "#03060e";
+  gCtx.fillRect(0, 0, gCv.width, gCv.height);
+
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const idx = y * S + x;
+      const on = state[idx] === 1;
+      const px = x * cell, py = y * cell;
+
+      gCtx.fillStyle = on ? "#22d3ee" : "#0d1528";
+      gCtx.beginPath();
+      gCtx.roundRect(px + 2, py + 2, cell - 4, cell - 4, 5);
+      gCtx.fill();
+
+      if (idx === flashIdx && recalling) {
+        gCtx.strokeStyle = "#f59e0b";
+        gCtx.lineWidth = 2.5;
+        gCtx.stroke();
+      }
+    }
+  }
+}
+
+function drawWeights() {
+  const img = wCtx.createImageData(N, N);
+  const d = img.data;
+  const maxW = Math.max(0.05, memories.length / N);
+  for (let i = 0; i < N * N; i++) {
+    const val = W[i] / maxW;
+    const mag = Math.min(1, Math.abs(val));
+    const idx = i * 4;
+    if (val >= 0) {
+      d[idx] = 10; d[idx+1] = Math.round(40 + mag * 185); d[idx+2] = Math.round(60 + mag * 195);
+    } else {
+      d[idx] = Math.round(60 + mag * 190); d[idx+1] = 20; d[idx+2] = Math.round(40 + mag * 60);
+    }
+    d[idx+3] = 255;
+  }
+  wCtx.putImageData(img, 0, 0);
+}
+
+function drawEnergy() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = eCv.clientWidth || 280, h = eCv.clientHeight || 110;
+  if (eCv.width !== w * dpr) { eCv.width = w * dpr; eCv.height = h * dpr; }
+  eCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  eCtx.clearRect(0, 0, w, h);
+
+  if (energyHist.length < 2) {
+    eCtx.fillStyle = "#64748b";
+    eCtx.font = "600 11px sans-serif";
+    eCtx.textAlign = "center";
+    eCtx.fillText("Onarım başlayınca enerji düşüşü burada akar...", w / 2, h / 2);
+    return;
+  }
+  const mn = Math.min(...energyHist) - 1;
+  const mx = Math.max(...energyHist) + 1;
+  eCtx.beginPath();
+  energyHist.forEach((v, i) => {
+    const x = 8 + (i / (energyHist.length - 1)) * (w - 16);
+    const y = h - 10 - ((v - mn) / Math.max(1e-5, mx - mn)) * (h - 20);
+    i === 0 ? eCtx.moveTo(x, y) : eCtx.lineTo(x, y);
+  });
+  eCtx.strokeStyle = "#f59e0b";
+  eCtx.lineWidth = 2.2;
+  eCtx.stroke();
+}
+
+function drawMemories() {
+  const strip = document.getElementById("memStrip");
+  if (!memories.length) {
+    strip.innerHTML = `<div class="small">Henüz hafızaya kazınmış anı yok. Üstte bir desen çizip <b>💾 Hafızaya Kazı</b>'ya bas veya sağ üstten <b>⚡ Demo</b>'yu aç.</div>`;
+    return;
+  }
+  strip.innerHTML = "";
+  memories.forEach((m, idx) => {
+    let dot = 0;
+    for (let i = 0; i < N; i++) dot += m.pat[i] * state[i];
+    const ov = Math.round((dot / N) * 100);
+
+    const card = document.createElement("div");
+    card.className = "mem-card" + (Math.abs(ov) >= 92 ? " match" : "");
+
+    const c = document.createElement("canvas");
+    c.width = 50; c.height = 50;
+    const cx = c.getContext("2d");
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        cx.fillStyle = m.pat[y * S + x] === 1 ? "#22d3ee" : "#0b1120";
+        cx.fillRect(x * 5, y * 5, 4.5, 4.5);
+      }
+    }
+    c.onclick = () => {
+      recalling = false;
+      state = new Int8Array(m.pat);
+      energyHist = [calcEnergy()];
+      document.getElementById("stStatus").innerText = `Anı #${idx+1}`;
+      renderAll();
+    };
+
+    const del = document.createElement("button");
+    del.className = "mem-del";
+    del.innerText = "✕";
+    del.onclick = (e) => { e.stopPropagation(); aniSil(m.id); };
+
+    const ovEl = document.createElement("div");
+    ovEl.className = "mem-ov";
+    ovEl.style.color = ov >= 85 ? "#22c55e" : (ov <= -85 ? "#a78bfa" : "#8399c2");
+    ovEl.innerText = (ov >= 0 ? "+" : "") + ov + "%";
+
+    card.appendChild(del);
+    card.appendChild(c);
+    card.appendChild(ovEl);
+    strip.appendChild(card);
+  });
+}
+
+function renderAll() {
+  document.getElementById("stMem").innerText = memories.length;
+  document.getElementById("stEnergy").innerText = calcEnergy().toFixed(1);
+  drawGrid();
+  drawEnergy();
+  drawMemories();
+}
+
+// Dokunmatik cizim
+let painting = false, paintVal = 1;
+function cellFromEvent(e) {
+  const r = gCv.getBoundingClientRect();
+  const x = Math.floor(((e.clientX - r.left) / r.width) * S);
+  const y = Math.floor(((e.clientY - r.top) / r.height) * S);
+  if (x < 0 || x >= S || y < 0 || y >= S) return -1;
+  return y * S + x;
+}
+
+gCv.addEventListener("pointerdown", e => {
+  recalling = false;
+  document.getElementById("btnRecall").innerText = "🧠 Anıyı Onar";
+  const idx = cellFromEvent(e);
+  if (idx < 0) return;
+  painting = true;
+  paintVal = state[idx] === 1 ? -1 : 1;
+  state[idx] = paintVal;
+  energyHist = [calcEnergy()];
+  renderAll();
+});
+gCv.addEventListener("pointermove", e => {
+  if (!painting) return;
+  const idx = cellFromEvent(e);
+  if (idx >= 0 && state[idx] !== paintVal) {
+    state[idx] = paintVal;
+    renderAll();
+  }
+});
+window.addEventListener("pointerup", () => { painting = false; });
+
+function demoYukle() {
+  recalling = false;
+  memories = [
+    { id: 1, pat: strToPat(PRESETS.kalp) },
+    { id: 2, pat: strToPat(PRESETS.yildirim) },
+    { id: 3, pat: strToPat(PRESETS.yuz) }
+  ];
+  rebuildWeights();
+  state = strToPat(PRESETS.kalp);
+  gurultuVer(0.32);
+  document.getElementById("stStatus").innerText = "Demo Hazır";
+  renderAll();
+}
+
+function loop() {
+  if (recalling) {
+    let anyFlip = false;
+    for (let k = 0; k < 4; k++) {
+      if (asyncUpdateOnce()) anyFlip = true;
+    }
+    energyHist.push(calcEnergy());
+    if (energyHist.length > 120) energyHist.shift();
+
+    if (!anyFlip) stableSweeps++; else stableSweeps = 0;
+    if (stableSweeps > 12 && isStable()) {
+      recalling = false;
+      flashIdx = -1;
+      document.getElementById("btnRecall").innerText = "🧠 Anıyı Onar";
+      document.getElementById("stStatus").innerText = "✅ Onarıldı";
+    }
+    renderAll();
+  }
+  requestAnimationFrame(loop);
+}
+
+window.addEventListener("resize", drawEnergy);
+demoYukle();
+loop();
+</script>
+</body>
+</html>
