@@ -1,0 +1,8 @@
+{
+  "name": "Hopfield Hafıza Ağı",
+  "short_name": "Hopfield",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#04070f",
+  "theme_color": "#04070f"
+}
