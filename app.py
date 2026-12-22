@@ -137,11 +137,19 @@ def batch_fetch(tickers_tuple, period, interval, is_4h):
     return data_dict
 
 # --- TELEGRAM GÖNDERİCİ ---
+# --- TELEGRAM GÖNDERİCİ (GÜVENLİ V2) ---
 def send_telegram(token, chat_id, message):
+    token = token.strip()
+    chat_id = chat_id.strip()
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     payload = {"chat_id": chat_id, "text": message, "parse_mode": "Markdown"}
-    r = requests.post(url, json=payload, timeout=10)
-    return r.status_code == 200
+    try:
+        r = requests.post(url, json=payload, timeout=15)
+        if r.status_code == 200:
+            return True, "Başarılı"
+        return False, f"Telegram Hatası ({r.status_code}): {r.text}"
+    except Exception as e:
+        return False, f"Bağlantı Hatası: {e}"
 
 # --- SOL KONTROL PANELİ ---
 st.sidebar.title("🎛️ Sniper Kontrol V2")
@@ -260,10 +268,11 @@ if "tarama_df" in st.session_state and not st.session_state["tarama_df"].empty:
                     f"🔴 Stop (SL): `{sl_seviye} TL`\n"
                     f"📏 Destek: `{destek} TL` | Direnç: `{direnc} TL`"
                 )
-                if send_telegram(tg_token, tg_chat_id, msg):
+                ok, bilgi = send_telegram(tg_token, tg_chat_id, msg)
+                if ok:
                     st.success("Sinyal Telegram'a fırlatıldı! 🚀")
                 else:
-                    st.error("Gönderilemedi! Token ve Chat ID'yi kontrol et.")
+                    st.error(bilgi)
             else:
                 st.warning("Önce sol menüden Telegram Bot Token ve Chat ID gir Şef!")
 
