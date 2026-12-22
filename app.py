@@ -4,10 +4,9 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
-import requests
 
 # --- SAYFA AYARLARI ---
-st.set_page_config(page_title="BIST Sniper Radar V2", page_icon="🎯", layout="wide")
+st.set_page_config(page_title="BIST Sniper Pro V3", page_icon="🎯", layout="wide")
 
 # --- HİSSE LİSTELERİ ---
 BIST_30 = [
@@ -33,74 +32,91 @@ BIST_100 = sorted(list(set(BIST_30 + [
     "VAKBN.IS", "VESBE.IS", "VESTL.IS", "YEOTK.IS", "YYLGD.IS", "ZOREN.IS"
 ])))
 
-# --- TEKNİK ANALİZ & GERÇEK 4H DÖNÜŞTÜRÜCÜ ---
+# --- PRO İNDİKATÖR MOTORU ---
 def process_dataframe(df, is_4h=False):
     df = df.dropna(subset=["Open", "High", "Low", "Close"]).copy()
     if df.empty:
         return None
 
-    # Gerçek 4 Saatlik Mum Birleştirme
     if is_4h:
         df = df.resample("4h").agg({
-            "Open": "first",
-            "High": "max",
-            "Low": "min",
-            "Close": "last",
-            "Volume": "sum"
+            "Open": "first", "High": "max", "Low": "min",
+            "Close": "last", "Volume": "sum"
         }).dropna()
 
-    if len(df) < 55:
+    if len(df) < 60:
         return None
 
+    # EMA'lar
     df["EMA20"] = df["Close"].ewm(span=20, adjust=False).mean()
     df["EMA50"] = df["Close"].ewm(span=50, adjust=False).mean()
+    df["EMA200"] = df["Close"].ewm(span=200, adjust=False).mean()
 
+    # RSI 14
     delta = df["Close"].diff()
     gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
     loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
     rs = gain / loss.replace(0, np.nan)
     df["RSI"] = 100 - (100 / (1 + rs))
 
+    # MACD (12, 26, 9)
+    ema12 = df["Close"].ewm(span=12, adjust=False).mean()
+    ema26 = df["Close"].ewm(span=26, adjust=False).mean()
+    df["MACD"] = ema12 - ema26
+    df["MACD_Sig"] = df["MACD"].ewm(span=9, adjust=False).mean()
+    df["MACD_Hist"] = df["MACD"] - df["MACD_Sig"]
+
+    # ATR 14 (Dinamik Oynaklık)
+    high_low = df["High"] - df["Low"]
+    high_close = np.abs(df["High"] - df["Close"].shift())
+    low_close = np.abs(df["Low"] - df["Close"].shift())
+    tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+    df["ATR"] = tr.rolling(window=14).mean()
+
+    # Hacim Oranı
     df["VolMA20"] = df["Volume"].rolling(window=20).mean()
     df["VolRatio"] = df["Volume"] / df["VolMA20"].replace(0, np.nan)
     return df
 
-# --- OTOMATİK DESTEK & DİRENÇ BULUCU ---
+# --- DESTEK & DİRENÇ ---
 def find_support_resistance(df, lookback=80):
     sub = df.tail(lookback)
     son_fiyat = sub["Close"].iloc[-1]
-    highs = sub["High"]
-    lows = sub["Low"]
+    highs, lows = sub["High"], sub["Low"]
 
-    # 5 mumluk yerel zirve ve dipler (Pivotlar)
     piv_highs = highs[(highs == highs.rolling(5, center=True).max())].dropna().values
     piv_lows = lows[(lows == lows.rolling(5, center=True).min())].dropna().values
 
     direncler = sorted([p for p in piv_highs if p > son_fiyat * 1.005])
     destekler = sorted([p for p in piv_lows if p < son_fiyat * 0.995], reverse=True)
 
-    en_yakin_direnc = direncler[0] if direncler else sub["High"].max()
-    en_yakin_destek = destekler[0] if destekler else sub["Low"].min()
-    return round(en_yakin_destek, 2), round(en_yakin_direnc, 2)
+    return (
+        round(destekler[0], 2) if destekler else round(sub["Low"].min(), 2),
+        round(direncler[0], 2) if direncler else round(sub["High"].max(), 2)
+    )
 
-# --- BACKTEST MOTORU ---
-def run_backtest(df, rsi_min, rsi_max, vol_mult, tp_pct, sl_pct):
+# --- ATR BAZLI BACKTEST & SİNYAL İŞARETLEYİCİ ---
+def run_pro_backtest(df, rsi_min, rsi_max, vol_mult, atr_sl, atr_tp):
     signals = (
         (df["Close"] > df["EMA50"]) &
         (df["EMA20"] > df["EMA50"]) &
+        (df["MACD"] > df["MACD_Sig"]) &
         (df["RSI"] >= rsi_min) & (df["RSI"] <= rsi_max) &
         (df["VolRatio"] >= vol_mult)
     )
     wins, losses = 0, 0
-    for idx in df.index[signals].tolist():
+    signal_dates = df.index[signals].tolist()
+
+    for idx in signal_dates:
         pos = df.index.get_loc(idx)
-        if pos + 1 >= len(df):
+        if pos + 1 >= len(df) or pd.isna(df["ATR"].iloc[pos]):
             continue
         entry = df["Close"].iloc[pos]
-        tp_price = entry * (1 + tp_pct / 100)
-        sl_price = entry * (1 - sl_pct / 100)
+        atr = df["ATR"].iloc[pos]
+        sl_price = entry - (atr * atr_sl)
+        tp_price = entry + (atr * atr_tp)
 
-        for _, row in df.iloc[pos + 1 : pos + 15].iterrows():
+        for _, row in df.iloc[pos + 1 : pos + 20].iterrows():
             if row["Low"] <= sl_price:
                 losses += 1
                 break
@@ -109,16 +125,16 @@ def run_backtest(df, rsi_min, rsi_max, vol_mult, tp_pct, sl_pct):
                 break
 
     total = wins + losses
-    win_rate = (wins / total * 100) if total > 0 else 0.0
-    return total, round(win_rate, 1)
+    win_rate = round((wins / total * 100), 1) if total > 0 else 0.0
+    return total, win_rate, signal_dates
 
-# --- HIZLI TOPLU VERİ İNDİRME ---
+# --- TOPLU VERİ ÇEKİCİ ---
 @st.cache_data(ttl=900)
 def batch_fetch(tickers_tuple, period, interval, is_4h):
     tickers = list(tickers_tuple)
     raw = yf.download(tickers, period=period, interval=interval, group_by="ticker", threads=True, progress=False)
     data_dict = {}
-    
+
     if len(tickers) == 1:
         t = tickers[0]
         df_t = raw[t] if isinstance(raw.columns, pd.MultiIndex) and t in raw.columns.levels[0] else raw
@@ -136,24 +152,9 @@ def batch_fetch(tickers_tuple, period, interval, is_4h):
                 continue
     return data_dict
 
-# --- TELEGRAM GÖNDERİCİ ---
-# --- TELEGRAM GÖNDERİCİ (GÜVENLİ V2) ---
-def send_telegram(token, chat_id, message):
-    token = token.strip()
-    chat_id = chat_id.strip()
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload = {"chat_id": chat_id, "text": message, "parse_mode": "Markdown"}
-    try:
-        r = requests.post(url, json=payload, timeout=15)
-        if r.status_code == 200:
-            return True, "Başarılı"
-        return False, f"Telegram Hatası ({r.status_code}): {r.text}"
-    except Exception as e:
-        return False, f"Bağlantı Hatası: {e}"
-
 # --- SOL KONTROL PANELİ ---
-st.sidebar.title("🎛️ Sniper Kontrol V2")
-liste_secim = st.sidebar.selectbox("Tarama Havuzu", ["BIST 30", "BIST 100 (Hızlı Toplu)", "Özel Liste"])
+st.sidebar.title("🎛️ Sniper Pro V3")
+liste_secim = st.sidebar.selectbox("Tarama Havuzu", ["BIST 30", "BIST 100 (Toplu)", "Özel Liste"])
 if liste_secim == "Özel Liste":
     ozel = st.sidebar.text_input("Hisseler (virgülle)", "THYAO,MGROS,TCELL,AKBNK,DEVA")
     tickers = [x.strip().upper() + ".IS" for x in ozel.split(",") if x.strip()]
@@ -168,135 +169,171 @@ interval = "1h" if is_4h else "1d"
 period = "3mo" if is_4h else "1y"
 
 st.sidebar.markdown("---")
+st.sidebar.subheader("🎯 Sinyal Filtreleri")
 rsi_band = st.sidebar.slider("İdeal RSI Bandı", 20, 85, (45, 68))
-vol_mult = st.sidebar.slider("Min. Hacim Çarpanı (x Ort.)", 0.5, 3.0, 1.2, 0.1)
-tp_pct = st.sidebar.number_input("Kâr Al (Take Profit %)", 1.0, 30.0, 6.0, 0.5)
-sl_pct = st.sidebar.number_input("Zarar Kes (Stop Loss %)", 1.0, 15.0, 3.0, 0.5)
+vol_mult = st.sidebar.slider("Min. Hacim Çarpanı", 0.5, 3.0, 1.2, 0.1)
 
 st.sidebar.markdown("---")
-st.sidebar.subheader("📲 Telegram Ayarları")
-tg_token = st.sidebar.text_input("Bot Token", type="password", placeholder="123456:ABC-DEF...")
-tg_chat_id = st.sidebar.text_input("Chat ID", placeholder="Örn: 987654321")
+st.sidebar.subheader("🛡️ ATR Risk & Kasa Ayarı")
+atr_sl = st.sidebar.number_input("Stop Çarpanı (x ATR)", 0.5, 4.0, 1.5, 0.1)
+atr_tp = st.sidebar.number_input("Hedef Çarpanı (x ATR)", 1.0, 8.0, 3.0, 0.5)
+kasa_tl = st.sidebar.number_input("Toplam Kasa (TL)", 1000, 10000000, 50000, 5000)
+risk_pct = st.sidebar.slider("İşlem Başı Maks. Risk (%)", 0.5, 5.0, 2.0, 0.5)
 
 # --- ÜST BAR: XU100 ENDEKS KALKANI ---
-st.title("🎯 BIST Sniper Komuta Merkezi V2")
+st.title("🎯 BIST Sniper Pro Terminal V3")
 xu_dict = batch_fetch(("XU100.IS",), "6mo", "1d", False)
 if "XU100.IS" in xu_dict:
     xu100 = xu_dict["XU100.IS"]
     son_xu, onceki_xu = xu100.iloc[-1], xu100.iloc[-2]
     xu_degisim = ((son_xu["Close"] - onceki_xu["Close"]) / onceki_xu["Close"]) * 100
-    durum = "🟢 GÜVENLİ (EMA50 Üstü)" if son_xu["Close"] > son_xu["EMA50"] else "🔴 RİSKLİ (EMA50 Altı)"
+    durum = "🟢 GÜVENLİ (Trend Yukarı)" if son_xu["Close"] > son_xu["EMA50"] else "🔴 RİSKLİ (EMA50 Altı)"
 
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns(4)
     c1.metric("BIST 100 (XU100)", f"{son_xu['Close']:,.0f}", f"{xu_degisim:.2f}%")
     c2.metric("Endeks RSI (14)", f"{son_xu['RSI']:.1f}")
     c3.metric("Piyasa Kalkanı", durum)
-
-st.markdown("---")
+    c4.metric("Risk/Ödül Oranı (R:R)", f"1 : {round(atr_tp / atr_sl, 2)}")
 
 # --- TARAMA BUTONU ---
-if st.button("🚀 Piyasayı Toplu Tara", type="primary", use_container_width=True):
-    with st.spinner(f"{len(tickers)} hisse toplu çekiliyor ve analiz ediliyor..."):
+if st.button("🚀 Piyasayı Tara & Analiz Et", type="primary", use_container_width=True):
+    with st.spinner(f"{len(tickers)} hisse taranıyor, ATR ve Backtest hesaplanıyor..."):
         data_map = batch_fetch(tuple(tickers), period, interval, is_4h)
         sonuclar = []
+        sinyal_haritasi = {}
 
         for t, df in data_map.items():
             son, onceki = df.iloc[-1], df.iloc[-2]
             degisim = ((son["Close"] - onceki["Close"]) / onceki["Close"]) * 100
 
+            # 10 üzerinden Pro Güven Skoru
             skor = 0.0
-            if son["Close"] > son["EMA50"]: skor += 3.0
-            if son["EMA20"] > son["EMA50"]: skor += 2.0
-            if rsi_band[0] <= son["RSI"] <= rsi_band[1]: skor += 2.5
-            if son["VolRatio"] >= vol_mult: skor += 2.5
+            if son["Close"] > son["EMA50"]: skor += 2.5
+            if son["EMA20"] > son["EMA50"]: skor += 1.5
+            if son["MACD"] > son["MACD_Sig"]: skor += 2.0
+            if rsi_band[0] <= son["RSI"] <= rsi_band[1]: skor += 2.0
+            if son["VolRatio"] >= vol_mult: skor += 2.0
 
-            islem_sayisi, win_rate = run_backtest(df, rsi_band[0], rsi_band[1], vol_mult, tp_pct, sl_pct)
+            islem_sayisi, win_rate, sig_dates = run_pro_backtest(df, rsi_band[0], rsi_band[1], vol_mult, atr_sl, atr_tp)
             destek, direnc = find_support_resistance(df)
+            sinyal_haritasi[t] = sig_dates
 
             sonuclar.append({
                 "Hisse": t.replace(".IS", ""),
                 "Fiyat": round(son["Close"], 2),
                 "Değişim (%)": round(degisim, 2),
+                "Skor": skor,
+                "Backtest (%)": win_rate,
+                "Test": islem_sayisi,
                 "RSI": round(son["RSI"], 1),
                 "Hacim (x)": round(son["VolRatio"], 2),
+                "MACD": "🟢 Al" if son["MACD"] > son["MACD_Sig"] else "🔴 Sat",
                 "Destek": destek,
-                "Direnç": direnc,
-                "Güven Skoru": skor,
-                "Backtest (%)": win_rate,
-                "Test": islem_sayisi
+                "Direnç": direnc
             })
 
-        st.session_state["tarama_df"] = pd.DataFrame(sonuclar).sort_values(by=["Güven Skoru", "Backtest (%)"], ascending=False)
+        st.session_state["tarama_df"] = pd.DataFrame(sonuclar).sort_values(by=["Skor", "Backtest (%)"], ascending=False)
         st.session_state["data_map"] = data_map
+        st.session_state["sinyal_haritasi"] = sinyal_haritasi
 
-# --- SONUÇ TABLOSU VE GRAFİK ODASI ---
+# --- SEKMELİ PRO TERMİNAL ---
 if "tarama_df" in st.session_state and not st.session_state["tarama_df"].empty:
     res_df = st.session_state["tarama_df"]
     data_map = st.session_state["data_map"]
+    sinyal_haritasi = st.session_state["sinyal_haritasi"]
 
-    st.subheader(f"📋 Tarama Sonuçları ({len(res_df)} Hisse)")
-    st.dataframe(res_df, use_container_width=True, hide_index=True)
+    tab1, tab2, tab3 = st.tabs(["🎯 Canlı Radar", "📊 Pro Grafik Terminali", "💰 Kasa & Lot Hesaplayıcı"])
 
-    st.markdown("---")
-    st.subheader("📊 Analiz & Grafik Odası")
-    
-    col_sec, col_tg = st.columns([3, 1])
-    with col_sec:
-        secilen = st.selectbox("Grafiğini İncelemek İstediğin Hisse:", res_df["Hisse"].tolist())
-    
-    row_info = res_df[res_df["Hisse"] == secilen].iloc[0]
-    df_plot = data_map[secilen + ".IS"].tail(100)
-    son_fiyat = df_plot["Close"].iloc[-1]
-    tp_seviye = round(son_fiyat * (1 + tp_pct / 100), 2)
-    sl_seviye = round(son_fiyat * (1 - sl_pct / 100), 2)
-    destek, direnc = row_info["Destek"], row_info["Direnç"]
+    # SEKME 1: CANLI RADAR
+    with tab1:
+        f1, f2 = st.columns(2)
+        min_skor = f1.slider("Minimum Güven Skoru Filtresi", 0.0, 10.0, 6.0, 0.5)
+        sadece_yesil_macd = f2.checkbox("Sadece MACD Pozitif (🟢 Al) Olanları Göster", value=False)
 
-    with col_tg:
-        st.write("")
-        st.write("")
-        if st.button("📲 Telegram'a Gönder", use_container_width=True):
-            if tg_token and tg_chat_id:
-                msg = (
-                    f"🎯 *BIST SNIPER SİNYALİ: #{secilen}*\n"
-                    f"⏱ Periyot: {zaman}\n"
-                    f"💰 Fiyat: `{son_fiyat:.2f} TL` (%{row_info['Değişim (%)']})\n"
-                    f"⭐ Güven Skoru: *{row_info['Güven Skoru']}/10*\n"
-                    f"🧪 Backtest Başarı: *%{row_info['Backtest (%)']}* ({row_info['Test']} işlem)\n"
-                    f"📊 RSI: `{row_info['RSI']}` | Hacim: `{row_info['Hacim (x)']}x`\n"
-                    f"──────────────\n"
-                    f"🟢 Hedef (TP): `{tp_seviye} TL`\n"
-                    f"🔴 Stop (SL): `{sl_seviye} TL`\n"
-                    f"📏 Destek: `{destek} TL` | Direnç: `{direnc} TL`"
-                )
-                ok, bilgi = send_telegram(tg_token, tg_chat_id, msg)
-                if ok:
-                    st.success("Sinyal Telegram'a fırlatıldı! 🚀")
-                else:
-                    st.error(bilgi)
-            else:
-                st.warning("Önce sol menüden Telegram Bot Token ve Chat ID gir Şef!")
+        filt_df = res_df[res_df["Skor"] >= min_skor]
+        if sadece_yesil_macd:
+            filt_df = filt_df[filt_df["MACD"] == "🟢 Al"]
 
-    # Grafik Çizimi
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.05, row_heights=[0.75, 0.25])
+        st.dataframe(filt_df, use_container_width=True, hide_index=True)
 
-    fig.add_trace(go.Candlestick(
-        x=df_plot.index, open=df_plot["Open"], high=df_plot["High"],
-        low=df_plot["Low"], close=df_plot["Close"], name="Fiyat"
-    ), row=1, col=1)
+    # SEKME 2: PRO GRAFİK TERMİNALİ
+    with tab2:
+        secilen = st.selectbox("İncelenecek Hisse:", res_df["Hisse"].tolist(), key="grafik_sec")
+        df_full = data_map[secilen + ".IS"]
+        df_plot = df_full.tail(100)
+        row_info = res_df[res_df["Hisse"] == secilen].iloc[0]
 
-    fig.add_trace(go.Scatter(x=df_plot.index, y=df_plot["EMA20"], line=dict(color="#00E5FF", width=1.5), name="EMA 20"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=df_plot.index, y=df_plot["EMA50"], line=dict(color="#FF9100", width=2), name="EMA 50"), row=1, col=1)
+        son_fiyat = df_plot["Close"].iloc[-1]
+        son_atr = df_plot["ATR"].iloc[-1]
+        sl_seviye = round(son_fiyat - (son_atr * atr_sl), 2)
+        tp_seviye = round(son_fiyat + (son_atr * atr_tp), 2)
 
-    # TP / SL ve Destek / Direnç Çizgileri
-    fig.add_hline(y=tp_seviye, line_dash="dash", line_color="#00E676", annotation_text=f"Hedef (+%{tp_pct}): {tp_seviye}", row=1, col=1)
-    fig.add_hline(y=sl_seviye, line_dash="dash", line_color="#FF1744", annotation_text=f"Stop (-%{sl_pct}): {sl_seviye}", row=1, col=1)
-    fig.add_hline(y=direnc, line_dash="dot", line_color="#FFD600", annotation_text=f"Direnç: {direnc}", annotation_position="top left", row=1, col=1)
-    fig.add_hline(y=destek, line_dash="dot", line_color="#29B6F6", annotation_text=f"Destek: {destek}", annotation_position="bottom left", row=1, col=1)
+        # 3 Katmanlı Pro Grafik (Fiyat + Hacim + MACD/RSI)
+        fig = make_subplots(
+            rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.04,
+            row_heights=[0.60, 0.20, 0.20]
+        )
 
-    # RSI Paneli
-    fig.add_trace(go.Scatter(x=df_plot.index, y=df_plot["RSI"], line=dict(color="#D500F9", width=1.5), name="RSI 14"), row=2, col=1)
-    fig.add_hline(y=70, line_dash="dot", line_color="gray", row=2, col=1)
-    fig.add_hline(y=30, line_dash="dot", line_color="gray", row=2, col=1)
+        # 1. Katman: Mumlar, EMA'lar ve Sinyal Okları
+        fig.add_trace(go.Candlestick(
+            x=df_plot.index, open=df_plot["Open"], high=df_plot["High"],
+            low=df_plot["Low"], close=df_plot["Close"], name="Fiyat"
+        ), row=1, col=1)
 
-    fig.update_layout(template="plotly_dark", height=650, xaxis_rangeslider_visible=False, title=f"{secilen} ({zaman}) - Destek/Direnç & Sniper Görünüm")
-    st.plotly_chart(fig, use_container_width=True)
+        fig.add_trace(go.Scatter(x=df_plot.index, y=df_plot["EMA20"], line=dict(color="#00E5FF", width=1.3), name="EMA 20"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df_plot.index, y=df_plot["EMA50"], line=dict(color="#FF9100", width=1.8), name="EMA 50"), row=1, col=1)
+
+        # Geçmiş AL Sinyallerini Grafiğe Ok Olarak Ekle
+        sig_in_view = [d for d in sinyal_haritasi[secilen + ".IS"] if d in df_plot.index]
+        if sig_in_view:
+            fig.add_trace(go.Scatter(
+                x=sig_in_view, y=df_plot.loc[sig_in_view, "Low"] * 0.985,
+                mode="markers", marker=dict(symbol="triangle-up", size=12, color="#00E676"),
+                name="Sniper AL Sinyali"
+            ), row=1, col=1)
+
+        # ATR Hedef / Stop ve Destek / Direnç
+        fig.add_hline(y=tp_seviye, line_dash="dash", line_color="#00E676", annotation_text=f"ATR Hedef: {tp_seviye}", row=1, col=1)
+        fig.add_hline(y=sl_seviye, line_dash="dash", line_color="#FF1744", annotation_text=f"ATR Stop: {sl_seviye}", row=1, col=1)
+        fig.add_hline(y=row_info["Direnç"], line_dash="dot", line_color="#FFD600", annotation_text=f"Direnç: {row_info['Direnç']}", annotation_position="top left", row=1, col=1)
+        fig.add_hline(y=row_info["Destek"], line_dash="dot", line_color="#29B6F6", annotation_text=f"Destek: {row_info['Destek']}", annotation_position="bottom left", row=1, col=1)
+
+        # 2. Katman: Renkli Hacim
+        vol_colors = ["#00E676" if c >= o else "#FF1744" for c, o in zip(df_plot["Close"], df_plot["Open"])]
+        fig.add_trace(go.Bar(x=df_plot.index, y=df_plot["Volume"], marker_color=vol_colors, name="Hacim"), row=2, col=1)
+
+        # 3. Katman: RSI 14
+        fig.add_trace(go.Scatter(x=df_plot.index, y=df_plot["RSI"], line=dict(color="#D500F9", width=1.5), name="RSI 14"), row=3, col=1)
+        fig.add_hline(y=70, line_dash="dot", line_color="gray", row=3, col=1)
+        fig.add_hline(y=30, line_dash="dot", line_color="gray", row=3, col=1)
+
+        fig.update_layout(template="plotly_dark", height=750, xaxis_rangeslider_visible=False, title=f"{secilen} ({zaman}) | Skor: {row_info['Skor']}/10 | Backtest: %{row_info['Backtest (%)']}")
+        st.plotly_chart(fig, use_container_width=True)
+
+    # SEKME 3: KASA & LOT HESAPLAYICI
+    with tab3:
+        st.subheader("💰 Profesyonel Pozisyon & Risk Yönetimi")
+        hesap_hisse = st.selectbox("İşlem Planlanacak Hisse:", res_df["Hisse"].tolist(), key="risk_sec")
+        df_r = data_map[hesap_hisse + ".IS"]
+        giris = round(df_r["Close"].iloc[-1], 2)
+        atr_val = df_r["ATR"].iloc[-1]
+        stop = round(giris - (atr_val * atr_sl), 2)
+        hedef = round(giris + (atr_val * atr_tp), 2)
+
+        hisse_basi_risk = max(giris - stop, 0.01)
+        maks_kayip_tl = kasa_tl * (risk_pct / 100)
+        alinacak_lot = int(maks_kayip_tl / hisse_basi_risk)
+        pozisyon_tutari = round(alinacak_lot * giris, 2)
+        olasi_kar_tl = round(alinacak_lot * (hedef - giris), 2)
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Giriş Fiyatı", f"{giris} TL")
+        m2.metric("ATR Stop-Loss", f"{stop} TL", f"-{round((giris-stop)/giris*100, 1)}%")
+        m3.metric("ATR Take-Profit", f"{hedef} TL", f"+{round((hedef-giris)/giris*100, 1)}%")
+        m4.metric("Önerilen Lot Sayısı", f"{alinacak_lot} Adet")
+
+        st.info(
+            f"**İşlem Özeti ({hesap_hisse}):** Toplam **{pozisyon_tutari:,.2f} TL** tutarında alım yaparsan; "
+            f"stop olursan kasanın tam **%{risk_pct}**'si (**-{maks_kayip_tl:,.2f} TL**) gider. "
+            f"Hedefe ulaşırsan **+{olasi_kar_tl:,.2f} TL** kâr yazarsın."
+        )
