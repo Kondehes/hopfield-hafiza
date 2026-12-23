@@ -8,14 +8,17 @@ import json
 from datetime import datetime
 
 # --- SAYFA AYARLARI ---
-st.set_page_config(page_title="BIST & Kripto Sniper V5", page_icon="🎯", layout="wide")
+st.set_page_config(page_title="BIST & Kripto Sniper V5.1", page_icon="🎯", layout="wide")
 
-# --- SANAL PORTFÖY HAFIZASI (BIST & KRİPTO AYRI) ---
-if "portfolios" not in st.session_state:
-    st.session_state["portfolios"] = {
-        "BIST": {"cash": 50000.0, "open": [], "closed": []},
-        "KRIPTO": {"cash": 2000.0, "open": [], "closed": []}
-    }
+# --- SANAL PORTFÖY HAFIZASI (GÜVENLİ BAŞLATMA) ---
+if "portfolios" not in st.session_state or not isinstance(st.session_state["portfolios"], dict):
+    st.session_state["portfolios"] = {}
+
+if "BIST" not in st.session_state["portfolios"]:
+    st.session_state["portfolios"]["BIST"] = {"cash": 50000.0, "open": [], "closed": []}
+
+if "KRIPTO" not in st.session_state["portfolios"]:
+    st.session_state["portfolios"]["KRIPTO"] = {"cash": 2000.0, "open": [], "closed": []}
 
 # --- VARLIK LİSTELERİ ---
 BIST_30 = [
@@ -58,7 +61,7 @@ def rnd_price(val):
 def clean_symbol(ticker):
     return ticker.replace(".IS", "").split("-")[0]
 
-# --- PRO V5 İNDİKATÖR MOTORU ---
+# --- PRO İNDİKATÖR MOTORU ---
 def process_dataframe(df, is_4h=False):
     df = df.dropna(subset=["Open", "High", "Low", "Close"]).copy()
     if df.empty:
@@ -210,7 +213,7 @@ def batch_fetch(tickers_tuple, period, interval, is_4h):
     return data_dict, mtf_dict
 
 # --- SOL KONTROL PANELİ ---
-st.sidebar.title("🎛️ Sniper Pro V5")
+st.sidebar.title("🎛️ Sniper Pro V5.1")
 piyasa_sec = st.sidebar.radio("🌐 Piyasa Seçimi", ["🇹🇷 BIST (Hisse)", "🪙 Kripto (USD)"], horizontal=True)
 is_crypto = "Kripto" in piyasa_sec
 market_key = "KRIPTO" if is_crypto else "BIST"
@@ -256,7 +259,7 @@ kasa_val = st.sidebar.number_input(f"Referans Kasa ({curr})", 100, 10000000, max
 risk_pct = st.sidebar.slider("İşlem Başı Maks. Risk (%)", 0.5, 5.0, 2.0, 0.5)
 
 # --- ÜST BAR: PİYASA KALKANI (XU100 veya BTC) ---
-st.title(f"🎯 {'Kripto' if is_crypto else 'BIST'} Sniper Pro Terminal V5")
+st.title(f"🎯 {'Kripto' if is_crypto else 'BIST'} Sniper Pro Terminal V5.1")
 bench_dict, _ = batch_fetch((bench_ticker,), "6mo", "1d", False)
 bench_20d_ret = 0.0
 if bench_ticker in bench_dict:
@@ -541,5 +544,12 @@ with tab4:
 
     yuklenen = b2.file_uploader("⬆️ Yedekten Geri Yükle (JSON)", type=["json"])
     if yuklenen is not None:
-        st.session_state["portfolios"] = json.load(yuklenen)
-        st.success("BIST ve Kripto portföyleri yedekten yüklendi! 🚀")
+        try:
+            loaded = json.load(yuklenen)
+            if isinstance(loaded, dict) and "BIST" in loaded and "KRIPTO" in loaded:
+                st.session_state["portfolios"] = loaded
+                st.success("BIST ve Kripto portföyleri yedekten yüklendi! 🚀")
+            else:
+                st.warning("Bu dosya V5 formatında değil, yüklenmedi.")
+        except Exception:
+            st.error("Geçersiz JSON dosyası.")
