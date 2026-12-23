@@ -543,7 +543,7 @@ with tab4:
     b1.download_button("⬇️ Portföyü Yedekle (JSON)", yedek_data, file_name="sniper_v5_portfoy.json", mime="application/json")
 
     yuklenen = b2.file_uploader("⬆️ Yedekten Geri Yükle (JSON)", type=["json"])
-        if yuklenen is not None:
+    if yuklenen is not None:
         try:
             loaded = json.load(yuklenen)
             if isinstance(loaded, dict) and "BIST" in loaded and "KRIPTO" in loaded:
@@ -574,4 +574,3 @@ with tab4:
                 st.warning("Bu dosya tanınmayan bir formatta.")
         except Exception as e:
             st.error(f"Dosya okunamadı: {e}")
-
