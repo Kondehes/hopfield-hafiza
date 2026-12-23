@@ -543,13 +543,35 @@ with tab4:
     b1.download_button("⬇️ Portföyü Yedekle (JSON)", yedek_data, file_name="sniper_v5_portfoy.json", mime="application/json")
 
     yuklenen = b2.file_uploader("⬆️ Yedekten Geri Yükle (JSON)", type=["json"])
-    if yuklenen is not None:
+        if yuklenen is not None:
         try:
             loaded = json.load(yuklenen)
             if isinstance(loaded, dict) and "BIST" in loaded and "KRIPTO" in loaded:
                 st.session_state["portfolios"] = loaded
-                st.success("BIST ve Kripto portföyleri yedekten yüklendi! 🚀")
+                st.success("V5 Portföyü (BIST + Kripto) yüklendi! 🚀")
+                st.rerun()
+            elif isinstance(loaded, dict) and "pf_cash" in loaded:
+                yeni_acik = []
+                for p in loaded.get("pf_open", []):
+                    hisse = p.get("Hisse", p.get("Varlık", ""))
+                    yeni_acik.append({
+                        "Varlık": hisse,
+                        "Ticker": p.get("Ticker", f"{hisse}.IS"),
+                        "Tarih": p.get("Tarih", ""),
+                        "Miktar": p.get("Lot", p.get("Miktar", 0)),
+                        "Alis": p.get("Alis", 0.0),
+                        "Stop": p.get("Stop", 0.0),
+                        "Hedef": p.get("Hedef", 0.0)
+                    })
+                st.session_state["portfolios"]["BIST"] = {
+                    "cash": float(loaded.get("pf_cash", 50000.0)),
+                    "open": yeni_acik,
+                    "closed": loaded.get("pf_closed", [])
+                }
+                st.success("Eski V4 dosyan V5'e çevrilip BIST portföyüne yüklendi! 🎯")
+                st.rerun()
             else:
-                st.warning("Bu dosya V5 formatında değil, yüklenmedi.")
-        except Exception:
-            st.error("Geçersiz JSON dosyası.")
+                st.warning("Bu dosya tanınmayan bir formatta.")
+        except Exception as e:
+            st.error(f"Dosya okunamadı: {e}")
+
